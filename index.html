@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Knirps – Grabt tiefer</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Knirps">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="claude:search" content="Knirps ist ein kleines Grab- und Bau-Spiel im Stil von Clonk Planet. Man gräbt Stollen, sprengt Erzadern, sammelt Nuggets und baut Gebäude wie Gießerei und Aufzug.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#111;font:14px system-ui,sans-serif;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+canvas{display:block;image-rendering:pixelated}
+#hud{position:fixed;left:max(6px,env(safe-area-inset-left));top:max(6px,env(safe-area-inset-top));right:6px;pointer-events:none;text-shadow:0 1px 2px #000}
+#inv span{display:inline-block;min-width:52px;margin:3px 3px 0 0;padding:3px 5px;background:#0008;border:2px solid #665;border-radius:4px;text-align:center;font-size:12px}
+#inv span.sel{border-color:#fd4}
+#msg{margin-top:6px;color:#fe8;font-weight:600}
+.pad{position:fixed;bottom:max(8px,env(safe-area-inset-bottom));display:grid;gap:6px}
+#move{left:max(8px,env(safe-area-inset-left));grid-template-columns:repeat(3,min(56px,14.5vw))}
+#act{right:max(8px,env(safe-area-inset-right));grid-template-columns:repeat(3,min(62px,16vw))}
+button{height:50px;border-radius:10px;border:1px solid #fff5;background:#0007;color:#fff;font:600 13px system-ui}
+button.on{background:#c80c}
+#menu{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#0009;z-index:5}
+#box{background:#3b2f22;border:3px solid #a8854f;border-radius:10px;padding:14px;width:min(420px,92vw);max-height:90vh;overflow:auto;line-height:1.45}
+#box button{display:block;width:100%;height:auto;padding:9px;margin-top:7px;text-align:left;background:#5a472f}
+#box h3{margin:0 0 6px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="stat"></div><div id="inv"></div><div id="msg"></div></div>
+<div class="pad" id="move">
+<button data-k="help">?</button><button data-k="up">▲</button><button data-k="build">Bauen</button>
+<button data-k="left">◀</button><button data-k="down">▼</button><button data-k="right">▶</button></div>
+<div class="pad" id="act">
+<button data-k="bridge">Lehm-<br>brücke</button><button data-k="swap">Wechsel</button><button data-k="drop">Ablegen</button>
+<button data-k="dig">⛏ Graben</button><button data-k="use">Aktion</button><button data-k="throw">Werfen</button></div>
+<div id="menu"><div id="box"></div></div>
+<script>
+"use strict";
+const W=1600,H=760,SKY=0,TUN=1,EARTH=2,ROCK=3,GRAN=4,GOLD=5,ORE=6,COAL=7,WATER=8,BRICK=9;
+const cv=document.getElementById('c'),g=cv.getContext('2d'),$=id=>document.getElementById(id);
+const mat=new Uint8Array(W*H),surf=new Int16Array(W);
+const tc=document.createElement('canvas');tc.width=W;tc.height=H;
+const tg=tc.getContext('2d'),img=tg.createImageData(W,H),px=img.data;
+let dirty=null,water=new Set();
+const solid=m=>m>=EARTH&&m!=WATER;
+const at=(x,y)=>(x<0||x>=W||y>=H)?GRAN:y<0?SKY:mat[(y|0)*W+(x|0)];
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const hash=(x,y)=>{let n=(x*374761393+y*668265263)|0;n=(n^(n>>>13))*1274126177|0;return((n^(n>>>16))>>>0)/4294967296};
+const BASE={2:[122,82,45],3:[112,112,118],4:[52,50,58],5:[206,160,40],6:[150,86,70],7:[38,36,38],9:[150,140,128]};
+function paint(x,y){
+ const i=y*W+x,m=mat[i],o=i*4,n=hash(x,y),n2=hash(x>>2,y>>2);let c,a=255;
+ if(m==SKY)a=0;
+ else if(m==TUN){const v=n2*14+n*6;c=[46+v,30+v*.7,20+v*.4]}
+ else if(m==WATER)c=[40,100+n2*25,190+n*20],a=205;
+ else{let v=(n-.5)*22+(n2-.5)*30;c=BASE[m];
+  if(m==GOLD&&n>.9)v+=80; if(m==ORE&&n2>.62)v+=45; if(m==COAL&&n>.94)v+=60;
+  if(m==ROCK&&hash((x+y)>>3,y>>2)>.82)v-=22;
+  if(m==BRICK){v=(n-.5)*14;if(y%5==0||(x+(y/5&1)*4)%8==0)v-=45}
+  c=[c[0]+v,c[1]+v,c[2]+v];
+  if(m==EARTH&&y<surf[x]+5&&y>=surf[x]-2)c=[70+v,140+v,45+v];
+  if(y>0&&!solid(mat[i-W]))c=c.map(q=>q*1.25); else if(y<H-1&&!solid(mat[i+W]))c=c.map(q=>q*.6);}
+ if(c){px[o]=c[0];px[o+1]=c[1];px[o+2]=c[2]} px[o+3]=a;
+}
+function touch(x,y){if(!dirty)dirty=[x,y,x,y];else{if(x<dirty[0])dirty[0]=x;if(y<dirty[1])dirty[1]=y;if(x>dirty[2])dirty[2]=x;if(y>dirty[3])dirty[3]=y}}
+function set(x,y,m){
+ if(x<0||y<0||x>=W||y>=H)return;const i=y*W+x;if(mat[i]==m)return;mat[i]=m;
+ for(let dy=-1;dy<2;dy++){const yy=y+dy;if(yy<0||yy>=H)continue;paint(x,yy);touch(x,yy)}
+ for(const j of[i,i-W,i-1,i+1,i+W])if(mat[j]==WATER)water.add(j);
+}
+const empty=(x,y)=>y>surf[x]+3?TUN:SKY;
+function blob(cx,cy,rx,ry,m,only){for(let y=cy-ry|0;y<=cy+ry;y++)for(let x=cx-rx|0;x<=cx+rx;x++){
+ if(x<0||y<0||x>=W||y>=H)continue;const d=((x-cx)/rx)**2+((y-cy)/ry)**2+(hash(x>>2,y>>2)-.5)*.7;
+ if(d<1&&(!only||only.includes(mat[y*W+x])))mat[y*W+x]=m}}
+function vein(x,y,m,len,r){let a=rnd(-.5,.5)+(Math.random()<.5?0:Math.PI);for(let i=0;i<len;i++){blob(x|0,y|0,r,r*.8,m,[EARTH,ROCK]);x+=Math.cos(a)*r;y+=Math.sin(a)*r;a+=rnd(-.6,.6)}}
+function gen(){
+ const p=[rnd(0,9),rnd(0,9),rnd(0,9)];
+ for(let x=0;x<W;x++){let h=215+Math.sin(x/190+p[0])*38+Math.sin(x/67+p[1])*14+Math.sin(x/23+p[2])*3;
+  const f=Math.max(0,Math.min(1,(Math.abs(x-260)-150)/110));surf[x]=215*(1-f)+h*f}
+ for(let x=0;x<W;x++)for(let y=surf[x];y<H;y++)mat[y*W+x]=EARTH;
+ for(let i=0;i<34;i++)blob(rnd(0,W)|0,rnd(330,H)|0,rnd(25,80)|0,rnd(12,34)|0,ROCK,[EARTH]);
+ blob(520,430,150,30,ROCK,[EARTH]);
+ for(let i=0;i<16;i++){vein(rnd(0,W),rnd(300,H-60),COAL,rnd(6,14),6);vein(rnd(0,W),rnd(340,H-30),ORE,rnd(6,12),6)}
+ for(let i=0;i<20;i++)vein(rnd(0,W),rnd(380,H-20),GOLD,rnd(3,9),4);
+ vein(390,315,COAL,12,7);vein(520,430,ORE,14,7);vein(130,370,GOLD,7,5);
+ const lx=1050,top=Math.max(surf[lx-111],surf[lx],surf[lx+111])+1;
+ for(let x=lx-110;x<=lx+110;x++){const bot=Math.max(surf[x],top+Math.round(55*(1-((x-lx)/110)**2)));
+  for(let y=0;y<bot;y++)mat[y*W+x]=y<top?SKY:WATER;surf[x]=top}
+ for(let i=0;i<4;i++)blob(rnd(500,W-100)|0,rnd(450,H-90)|0,rnd(25,50)|0,rnd(10,20)|0,WATER,[EARTH]);
+ for(let x=0;x<W;x++)for(let y=0;y<H;y++)if(y>H-9-hash(x>>3,0)*8||((x<6||x>W-7)&&y>=surf[x]))mat[y*W+x]=GRAN;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){paint(x,y);if(mat[y*W+x]==WATER)water.add(y*W+x)}
+ tg.putImageData(img,0,0);dirty=null;
+}
+function flow(){
+ const list=[...water];if(!list.length)return;water=new Set();list.sort((a,b)=>b-a);
+ const free=j=>mat[j]<=TUN;
+ for(const i of list){if(mat[i]!=WATER)continue;const x=i%W,y=i/W|0;let t=-1;const d=Math.random()<.5?1:-1;
+  if(y<H-1&&free(i+W))t=i+W;else for(const s of[d,-d]){for(let k=1;k<=24;k++){const j=i+s*k;if(x+s*k<1||x+s*k>=W-1||!free(j))break;if(free(j+W)){t=j+W;break}}if(t>=0)break}
+  if(t>=0){set(x,y,empty(x,y));set(t%W,t/W|0,WATER);water.add(t)}}
+}
+
+const NAME={flint:'Feuerstein',tnt:'T-Flint',wood:'Holz',stone:'Stein',ore:'Erz',coal:'Kohle',metal:'Metall',gold:'Gold'};
+const COL={flint:'#d8d0b0',tnt:'#d33',wood:'#a8713a',stone:'#99a',ore:'#b0604a',coal:'#222',metal:'#cfe0f0',gold:'#ffd830'};
+const SELL={gold:15,metal:12,ore:3,coal:2,stone:1,wood:1},BUY={flint:4,tnt:15,wood:3,stone:3};
+const KIND={base:{n:'Basis',w:46,h:34},hut:{n:'Holzhütte',w:28,h:22,c:{wood:4},d:'Heilt und ist neuer Rückkehrpunkt'},
+ smelt:{n:'Gießerei',w:36,h:30,c:{stone:3,wood:2},d:'Erz + Kohle → Metall (12 Geld)'},
+ shop:{n:'Werkstatt',w:36,h:26,c:{wood:3,stone:2},d:'Stellt Feuersteine und T-Flints her'},
+ wall:{n:'Burgmauer',w:14,h:28,c:{stone:3},r:1,d:'Feste Mauer vor dir, zum Draufklettern'},
+ tower:{n:'Burgturm',w:18,h:60,c:{stone:5,wood:1},r:1,d:'Hoher Turm mit Banner'},
+ keep:{n:'Burgfried',w:54,h:48,c:{stone:8,wood:3,metal:1},r:1,d:'Deine Burg: heilt schnell, neuer Rückkehrpunkt'},
+ lift:{n:'Aufzug',w:30,h:28,c:{wood:2,metal:2},d:'Bohrt einen Schacht und fährt dich rauf und runter'}};
+let knight=false,items=[],builds=[],trees=[],parts=[],money=20,won=false,msgT=0,tick=0,lehm=0,dug={2:0,5:0};
+const P={x:250,y:214,vx:0,vy:0,dir:1,inv:['flint','flint','flint'],sel:0,hp:100,air:100,dig:false,dx:1,dy:1,ground:false,mode:'walk',fall:0,home:null};
+const say=(t,s=3.5)=>{$('msg').textContent=t;msgT=s*60};
+const drop=(t,x,y,vx=0,vy=0)=>items.push({t,x,y,vx,vy,wait:40,live:false,fuse:0});
+const free=(x,y,w=3,h=13)=>{for(let j=0;j<=h;j+=(h-j>3?3:1))for(let i=-w;i<=w;i+=w)if(solid(at(x+i,y-j)))return false;return true};
+
+function yieldMat(m,x,y){
+ if(m==GOLD&&++dug[5]>=55){dug[5]=0;drop('gold',x,y,rnd(-.5,.5),-1)}
+ if(m==EARTH&&++dug[2]>=420){dug[2]=0;if(lehm<5)lehm++}
+}
+function digCircle(cx,cy,r){let hard=false;for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){if(x*x+y*y>r*r)continue;const X=cx+x|0,Y=cy+y|0,m=at(X,Y);
+ if(m==EARTH||m==GOLD){yieldMat(m,cx,cy);set(X,Y,empty(X,Y))}else if(solid(m))hard=true}return hard}
+function boom(cx,cy,r){
+ const n={3:0,5:0,6:0,7:0};
+ for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){if(x*x+y*y>r*r)continue;const X=cx+x|0,Y=cy+y|0,m=at(X,Y);
+  if(solid(m)&&m!=GRAN){if(m in n)n[m]++;set(X,Y,empty(X,Y))}}
+ for(const[m,t,per]of[[3,'stone',260],[5,'gold',60],[6,'ore',110],[7,'coal',110]]){let k=Math.floor(n[m]/per+(n[m]>25?.8:0));
+  while(k-->0)drop(t,cx+rnd(-r,r)/2,cy+rnd(-r,r)/2,rnd(-1.6,1.6),rnd(-2.5,0))}
+ for(let i=0;i<r*2;i++)parts.push({x:cx,y:cy,vx:rnd(-3,3),vy:rnd(-3,2),l:rnd(12,34),c:['#fc4','#f72','#666'][i%3]});
+ const d=Math.hypot(P.x-cx,P.y-7-cy);if(d<r+6){hurt(35*(1-d/(r+10))+5);P.vx+=(P.x-cx)/r*2;P.vy-=2;P.dig=false}
+ for(const it of items){const q=Math.hypot(it.x-cx,it.y-cy);if(q<r+8){it.vx+=(it.x-cx)/(q+1)*2;it.vy+=(it.y-cy)/(q+1)*2-1;if(it.t=='tnt'&&!it.fuse)it.fuse=20}}
+ trees=trees.filter(t=>Math.hypot(t.x-cx,t.y-cy)>r);
+}
+function hurt(n){if(knight)n*=.5;P.hp-=n;if(P.hp<=0){const h=P.home||builds[0];for(const t of P.inv)drop(t,P.x,P.y-8,rnd(-1,1),-2);
+ P.inv=[];P.x=h.x;P.y=h.y;P.vx=P.vy=0;P.hp=100;P.air=100;P.dig=false;goal=null;money=Math.max(0,money-5);say('Autsch! Zurück zur Hütte (−5 Geld).')}}
+
+const near=()=>builds.find(b=>!b.stone&&Math.abs(b.x-P.x)<b.w/2+(b.p<1?16:4)&&Math.abs(b.y-P.y)<12);
+const nearTree=()=>trees.find(t=>t.grow>=1&&Math.abs(t.x-P.x)<10&&Math.abs(t.y-P.y)<14);
+const around=(b,t)=>items.findIndex(i=>i.t==t&&!i.live&&Math.abs(i.x-b.x)<b.w&&Math.abs(i.y-b.y)<20);
+const have=(b,t)=>P.inv.filter(q=>q==t).length+items.filter(i=>i.t==t&&!i.live&&Math.abs(i.x-b.x)<b.w&&Math.abs(i.y-b.y)<20).length;
+function take(b,t){const k=P.inv.indexOf(t);if(k>=0){P.inv.splice(k,1);return true}const j=around(b,t);if(j>=0){items.splice(j,1);return true}return false}
+const give=(t,b)=>{if(P.inv.length<5)P.inv.push(t);else drop(t,b.x,b.y-8)};
+
+let menuOpen=false;
+function menu(title,opts){menuOpen=true;goal=null;aim=false;for(const k in K)K[k]=false;const box=$('box');box.innerHTML='<h3>'+title+'</h3>';
+ for(const[label,fn]of opts.concat([['✕ Schließen',null]])){const b=document.createElement('button');b.innerHTML=label;b.onclick=()=>{menuOpen=false;$('menu').style.display='none';if(fn)fn()};box.appendChild(b)}
+ $('menu').style.display='flex'}
+const cost=c=>Object.entries(c).map(([t,n])=>n+'× '+NAME[t]).join(', ');
+function buildMenu(){
+ if(!P.ground)return say('Zum Bauen brauchst du festen Boden.');
+ menu('Bauplatz hier anlegen',Object.entries(KIND).filter(e=>e[1].c&&(knight||!e[1].r)).map(([k,d])=>[`<b>${d.n}</b> – ${cost(d.c)}<br><small>${d.d}</small>`,()=>place(k)]));
+}
+const d0=k=>KIND[k].w/2;
+function place(k){
+ const d=KIND[k],x=Math.round(P.x+(k=='wall'||k=='tower'?P.dir*(d0(k)+8):0)),y=Math.round(P.y),hw=d.w/2|0;let s=0;
+ if(builds.some(b=>Math.abs(b.x-x)<(b.w+d.w)/2&&Math.abs(b.y-y)<24))return say('Hier steht schon etwas.');
+ for(let i=-hw;i<=hw;i++)if(solid(at(x+i,y+4)))s++;
+ if(s<d.w*.65)return say('Der Boden ist zu uneben.');
+ for(let i=-hw;i<=hw;i++)for(let j=-d.h;j<8;j++){const m=at(x+i,y+j);if(j<=0){if(m==EARTH)set(x+i,y+j,empty(x+i,y+j))}else if(m<=TUN&&j<6)set(x+i,y+j,EARTH)}
+ builds.push({k,x,y,w:d.w,h:d.h,p:0,need:{...d.c},q:0,py:y});
+ say('Bauplatz angelegt. Material mitbringen (oder daneben ablegen), dann stehen bleiben.',5);
+}
+function openBuilding(b){
+ if(b.k=='base')return menu('Basis – Geld: '+money,[
+  ['💰 Alle Rohstoffe verkaufen (Gold 15, Metall 12, Erz 3, Kohle 2, Stein/Holz 1)',()=>{let s=0;for(const t in SELL)while(take(b,t))s+=SELL[t];money+=s;say('Verkauft für '+s+' Geld.')}],
+  ...(knight?[]:[['⚔️ <b>Zum Ritter schlagen lassen</b> <small>(100 Geld + 2 Metall) – Rüstung und Burgenbau</small>',()=>{if(money<100||have(b,'metal')<2)return say('Dafür brauchst du 100 Geld und 2 Metall (aus der Gießerei).',5);money-=100;take(b,'metal');take(b,'metal');knight=true;say('Du bist jetzt Ritter! Unter „Bauen“ gibt es Burgteile.',6)}]]),
+  ['💰 Nur Gewähltes verkaufen',()=>{const t=P.inv[P.sel];if(SELL[t]){money+=SELL[t];P.inv.splice(P.sel,1)}else say('Das kauft niemand.')}],
+  ...Object.entries(BUY).map(([t,p])=>[`🛒 ${NAME[t]} kaufen (${p})`,()=>{if(money<p)say('Zu wenig Geld.');else{money-=p;give(t,b)}openBuilding(b)}])]);
+ const make=(n,c,out,cnt)=>[`${n} <small>(${cost(c)})</small>`,()=>{for(const t in c)if(have(b,t)<c[t])return say('Dafür fehlt: '+cost(c));for(const t in c)for(let i=0;i<c[t];i++)take(b,t);b.job={out,cnt,t:240};say('Wird hergestellt …')}];
+ if(b.job)return say('Arbeitet noch …');
+ if(b.k=='smelt')return menu('Gießerei',[make('🔥 Metall schmelzen',{ore:1,coal:1},'metal',1)]);
+ if(b.k=='shop')return menu('Werkstatt',[make('2 Feuersteine',{stone:1,coal:1},'flint',2),make('1 T-Flint (große Sprengung)',{coal:2,metal:1},'tnt',1)]);
+ if(b.k=='hut'){P.home=b;say('Rückkehrpunkt gesetzt.')}
+ if(b.k=='lift')say('Auf die Plattform stellen: ▼ fährt und bohrt, ▲ fährt hoch.');
+}
+function help(){menu('Knirps – grab dich reich',[],0);
+ $('box').querySelector('h3').insertAdjacentHTML('afterend',`<p><b>Ziel:</b> 300 Geld verdienen.</p><p>⚔️ <b>Ritter:</b> an der Basis für 100 Geld + 2 Metall. Danach Burgmauer, Turm und Burgfried.</p><p>👆 <b>Antippen:</b> Boden = hinlaufen, Baum = fällen, Gebäude = benutzen, tief in die Erde = hingraben. Im Aufzug: nach oben oder unten tippen.</p><p>⛏ <b>Graben</b> geht durch Erde und Gold, mit ◀▲▼▶ lenken. Fels, Erz und Kohle musst du <b>sprengen</b>: Feuerstein wählen und werfen (Knopf <b>Werfen</b>, dann Ziel antippen).<br>Aus Gold purzeln Nuggets. Bäume fällst du mit <b>Aktion</b>. An der <b>Basis</b> (Aktion) verkaufst und kaufst du.<br>An Wänden ▲ halten = klettern, unter Decken ▲ = hangeln. <b>Lehm</b> sammelst du beim Graben.</p><p><small><b>Tastatur:</b> Pfeile/WASD · G graben · E Aktion · Leertaste werfen · Q wechseln · F ablegen · B bauen · C Brücke · H Hilfe</small></p>`)}
+
+let goal=null,aim=false;
+const inAir=(x,y)=>!solid(at(x,y));
+function tapAt(wx,wy){
+ const on=builds.find(b=>b.k=='lift'&&b.p>=1&&Math.abs(P.x-b.x)<9&&Math.abs(P.y-b.py)<6);
+ const tree=trees.find(t=>t.grow>=1&&Math.abs(wx-t.x)<14&&wy>t.y-48&&wy<t.y+4);
+ const b=builds.find(b=>!b.stone&&Math.abs(wx-b.x)<b.w/2+4&&wy>b.y-b.h-8&&wy<b.y+4);
+ P.dig=false;
+ if(tree)goal={type:'tree',x:tree.x,y:tree.y,t:tree};
+ else if(on&&Math.abs(wx-on.x)<22&&Math.abs(wy-on.py)>10)goal={type:'lift',x:on.x,y:Math.max(on.y,wy),b:on};
+ else if(b)goal={type:'build',x:b.x,y:b.y,b};
+ else{const m=at(wx,wy);let deep=m==EARTH||m==GOLD;for(let j=1;j<8&&deep;j++)if(inAir(wx,wy-j))deep=false;
+  goal={type:deep?'dig':'walk',x:wx,y:wy}}
+ goal.best=1e9;goal.stall=0;
+}
+function autopilot(){
+ const o={l:false,r:false,u:false,d:false};if(!goal)return o;
+ const G=goal,dx=G.x-P.x,dy=G.y-P.y,done=()=>{goal=null;return o};
+ const dist=G.type=='lift'?Math.abs(G.y-G.b.py):G.type=='dig'?Math.hypot(dx,G.y-P.y+7):Math.abs(dx)+Math.abs(dy)*.3;
+ if(dist<G.best-1){G.best=dist;G.stall=0}
+ else if(++G.stall>90&&G.type=='walk'&&!G.dug&&P.ground){Object.assign(G,{type:'dig',y:G.y-8,dug:true,best:1e9,stall:0});return o}
+ else if(G.stall>180){say('Da komme ich nicht weiter.');P.dig=false;return done()}
+ if(G.type=='lift'){if(Math.abs(G.y-G.b.py)<2)return done();o.d=G.y>G.b.py;o.u=!o.d;return o}
+ if(G.type=='dig'){
+  const ey=G.y-P.y+7,len=Math.hypot(dx,ey);
+  if(len<5){P.dig=false;return done()}
+  if(!P.dig){if(G.started)return done();if(!P.ground)return o;P.dig=G.started=true}
+  P.dx=dx/len;P.dy=ey/len;if(Math.abs(dx)>2)P.dir=Math.sign(dx);return o}
+ if(G.type=='tree'&&Math.abs(dx)<8&&Math.abs(dy)<16){
+  G.stall=0;if(tick%24==0){P.dir=Math.sign(dx)||P.dir;chop(G.t)}if(!trees.includes(G.t))done();return o}
+ if(G.type=='build'&&Math.abs(dx)<4&&Math.abs(dy)<12){done();if(G.b.p>=1&&G.b.k!='lift')openBuilding(G.b);return o}
+ if((G.type=='walk'||G.type=='tree')&&Math.abs(dx)<3){if(G.type=='walk')return done()}
+ else{o.l=dx<0;o.r=dx>0}
+ const mx=o.r?1:o.l?-1:0;
+ if(at(P.x,P.y-7)==WATER)o.u=true;
+ else if(mx&&(!free(P.x+mx*2,P.y-4)||(P.ground&&G.stall>40&&G.stall%40<3)))o.u=true;
+ return o;
+}
+function chop(t){
+ t.hp--;parts.push({x:t.x,y:t.y-8,vx:-P.dir,vy:-1,l:30,c:'#a8713a'});
+ if(t.hp<=0){trees.splice(trees.indexOf(t),1);for(let i=0;i<3;i++)drop('wood',t.x,t.y-10-i*6,rnd(-.4,.4),-1);setTimeout(()=>trees.push({x:t.x,y:t.y,grow:0,hp:4}),60000)}else say('Hack! Noch '+t.hp+'×')
+}
+
+const K={};
+function press(k){
+ if(menuOpen)return;
+ if(['left','right','up','down','dig','use','build','bridge'].includes(k))goal=null;
+ if(k=='dig'){if(P.dig)P.dig=false;else if(P.ground){P.dig=true;P.dx=P.dir;P.dy=K.up?-1:(K.left||K.right)&&!K.down?0:1;if(K.down&&!K.left&&!K.right)P.dx=0}}
+ if(P.dig&&(k=='left'||k=='right'||k=='up'||k=='down')){setTimeout(()=>{if(!P.dig)return;const x=(K.right?1:0)-(K.left?1:0),y=(K.down?1:0)-(K.up?1:0);if(x||y){P.dx=x;P.dy=y;if(x)P.dir=x}},30)}
+ if(k=='swap'&&P.inv.length)P.sel=(P.sel+1)%P.inv.length;
+ if(k=='throw')throwItem();
+ if(k=='drop'&&P.inv.length){const t=P.inv.splice(P.sel,1)[0];drop(t,P.x+P.dir*7,P.y-7);items.at(-1).wait=90}
+ if(k=='build')buildMenu();
+ if(k=='help')help();
+ if(k=='use'){const b=near(),t=nearTree();if(b&&b.p>=1)openBuilding(b);else if(b)say('Es fehlt: '+(cost(Object.fromEntries(Object.entries(b.need).filter(e=>e[1])))||'nur noch Arbeit'));
+  else if(t)chop(t);
+  else say('Hier gibt es nichts zu tun.')}
+ if(k=='bridge')bridge();
+}
+function throwItem(tx,ty){
+ if(!P.inv.length)return say('Du trägst nichts.');
+ const t=P.inv.splice(P.sel,1)[0];let vx=P.dir*3,vy=-2;
+ if(K.down){vx=P.dir*.8;vy=3}else if(K.up){vx=P.dir*1.5;vy=-3.6}
+ if(tx!==undefined){const dx=tx-P.x,dy=ty-(P.y-9),l=Math.hypot(dx,dy)||1;vx=dx/l*3.8;vy=dy/l*3.8-.4;P.dir=dx<0?-1:1}
+ items.push({t,x:P.x,y:P.y-9,vx,vy,wait:60,live:t=='flint',fuse:t=='tnt'?150:0});P.dig=false;
+}
+function bridge(){
+ if(!lehm)return say('Kein Lehm – erst etwas graben.');if(!P.ground&&P.mode!='swim')return;
+ lehm--;const up=K.up?.6:0;
+ for(let i=4;i<36;i++)for(let j=1;j<5;j++){const x=Math.round(P.x+P.dir*i),y=Math.round(P.y-i*up+j);const m=at(x,y);if(m<=TUN||m==WATER)set(x,y,EARTH)}
+}
+
+function step(){
+ tick++;if(msgT&&!--msgT)$('msg').textContent='';
+ const A=autopilot();if(menuOpen)return;const l=K.left||A.l,r=K.right||A.r,u=K.up||A.u,d=K.down||A.d,mx=(r?1:0)-(l?1:0);
+ const lift=builds.find(b=>b.k=='lift'&&b.p>=1&&Math.abs(P.x-b.x)<8&&Math.abs(P.y-b.py)<6);
+ const wet=at(P.x,P.y-7)==WATER;
+ if(P.dig){
+  P.mode='dig';const len=Math.hypot(P.dx,P.dy)||1,nx=P.x+P.dx/len*.45,ny=P.y+P.dy/len*.45;
+  const hard=digCircle(nx+P.dx*2,ny-7+P.dy*2,10);
+  if(free(nx,ny)){P.x=nx;P.y=ny}else{P.dig=false;if(hard)say('Zu hart! Hier hilft nur Sprengen.')}
+  let ground=false;for(let i=-10;i<=10;i+=5)for(let j=-16;j<=8;j+=4)if(solid(at(P.x+i,P.y+j)))ground=true;
+  if(!ground||wet)P.dig=false;
+  P.vx=P.vy=0;P.fall=0;P.ground=true;
+ }else if(lift&&!mx){
+  const b=lift;P.mode='lift';
+  if(u&&b.py>b.y){b.py--}
+  if(d&&b.py<H-30){const hard=(()=>{let h=0;for(let x=-9;x<=9;x++)for(let j=1;j<=2;j++){const X=b.x+x,Y=b.py+j,m=at(X,Y);if(m==EARTH||m==GOLD){yieldMat(m,b.x,b.py-8);set(X,Y,empty(X,Y))}else if(solid(m))h++}return h})();
+   if(!hard)b.py++;else say('Bohrer stößt auf Fels – sprengen!',1)}
+  P.x+=(b.x-P.x)*.2;P.y=b.py;P.vx=P.vy=0;P.fall=0;P.ground=true;
+ }else{
+  if(mx)P.dir=mx;
+  const wall=mx&&!free(P.x+mx*2,P.y-4),ceil=!free(P.x,P.y-2,3,13);
+  P.mode='walk';
+  if(wet){P.mode='swim';P.vx=mx*.8;P.vy+=u?-.12:d?.1:-.02;P.vy=Math.max(-1.3,Math.min(1,P.vy*.94));P.fall=0;if(u&&at(P.x,P.y-13)!=WATER)P.vy=-2.6}
+  else if(u&&wall){P.mode='climb';P.vx=0;P.vy=-.6;P.fall=0;if(free(P.x+mx*3,P.y-2)){P.x+=mx*3;P.y-=2;P.vy=0}}
+  else if(u&&ceil&&!P.ground){P.mode='hang';P.vx=mx*.6;P.vy=0;P.fall=0}
+  else{P.vx=P.ground?mx*1.05:P.vx*.99+mx*.06;P.vx=Math.max(-2.5,Math.min(2.5,P.vx));
+   if(u&&P.ground){P.vy=-2.9;P.ground=false}P.vy=Math.min(P.vy+.13,5)}
+  for(let i=Math.ceil(Math.abs(P.vx)),s=P.vx/(i||1);i>0;i--){
+   if(free(P.x+s,P.y))P.x+=s;else{let k=1;while(k<6&&!free(P.x+s,P.y-k))k++;if(k<6&&(P.ground||P.mode=='swim')){P.x+=s;P.y-=k}else break}}
+  const was=P.ground;P.ground=false;
+  for(let i=Math.ceil(Math.abs(P.vy)),s=P.vy/(i||1);i>0;i--){
+   if(free(P.x,P.y+s))P.y+=s;else{if(s>0){P.ground=true;if(P.fall>4.2)hurt((P.fall-4.2)*45);P.fall=0}P.vy=0;break}}
+  if(!P.ground&&P.vy>=0&&!free(P.x,P.y+1))P.ground=true;
+  if(was&&!P.ground&&P.vy>=0&&P.vy<.3){for(let k=2;k<=4;k++)if(!free(P.x,P.y+k)){P.y+=k-1;P.ground=true;break}}
+  if(P.vy>0&&!P.ground)P.fall=P.vy;
+  for(const b of builds)if(b.k=='lift'&&b.p>=1&&Math.abs(P.x-b.x)<10&&P.y>=b.py-1&&P.y<b.py+6&&P.vy>=0){P.y=b.py;P.vy=0;P.ground=true;P.fall=0}
+ }
+ if(at(P.x,P.y-12)==WATER){P.air-=.12;if(P.air<=0){P.air=0;hurt(.3)}}else P.air=Math.min(100,P.air+1);
+
+ for(let i=items.length-1;i>=0;i--){const it=items[i];
+  if(it.wait)it.wait--;if(it.fuse&&!--it.fuse){items.splice(i,1);boom(it.x,it.y,34);continue}
+  const inW=at(it.x,it.y)==WATER;it.vy=Math.min(it.vy+(inW?.04:.13),inW?.7:5);if(inW)it.vx*=.95;
+  const n=Math.ceil(Math.max(Math.abs(it.vx),Math.abs(it.vy)))||1;let hit=false;
+  for(let k=0;k<n&&!hit;k++){const nx=it.x+it.vx/n,ny=it.y+it.vy/n;
+   if(solid(at(nx,ny))){hit=true;if(solid(at(nx,it.y)))it.vx*=-.35;else it.vx*=.7;if(solid(at(it.x,ny))){it.vy*=-.25;if(Math.abs(it.vy)<.5)it.vy=0}}else{it.x=nx;it.y=ny}}
+  if(hit&&it.live){items.splice(i,1);boom(it.x,it.y,20);continue}
+  if(!it.wait&&!it.live&&!it.fuse&&P.inv.length<5&&Math.abs(it.x-P.x)<7&&it.y>P.y-16&&it.y<P.y+3){P.inv.push(it.t);items.splice(i,1)}
+ }
+ for(const b of builds){
+  if(b.p<1){if(near()==b&&P.ground&&!mx){
+    if(tick%30==0)for(const t in b.need)if(b.need[t]&&take(b,t)){b.need[t]--;break}
+    const total=Object.values(KIND[b.k].c).reduce((a,c)=>a+c),got=total-Object.values(b.need).reduce((a,c)=>a+c);
+    if(b.p<got/total){b.p=Math.min(got/total,b.p+.004);if(tick%18==0)parts.push({x:b.x+rnd(-b.w/2,b.w/2),y:b.y-b.p*b.h,vx:0,vy:-1,l:20,c:'#fd8'});
+     if(b.p>=1){say(KIND[b.k].n+' ist fertig!');if(b.k=='hut'||b.k=='keep')P.home=b;
+      if(b.k=='wall'||b.k=='tower'){b.stone=true;const hw=b.w/2;for(let i=-hw;i<hw;i++)for(let j=0;j<b.h;j++)if(j<b.h-4||(i+hw)%5<3)set(b.x+i,b.y-j,BRICK)}}}}}
+  if(b.job&&!--b.job.t){for(let i=0;i<b.job.cnt;i++)drop(b.job.out,b.x+i*5,b.y-10,0,-1);say(NAME[b.job.out]+' ist fertig.');b.job=null}
+  if(['base','hut','keep'].includes(b.k)&&b.p>=1&&near()==b)P.hp=Math.min(100,P.hp+(b.k=='keep'?.6:.15));
+ }
+ for(const t of trees)if(t.grow<1)t.grow+=.0004;
+ for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.x+=p.vx;p.y+=p.vy;p.vy+=.12;if(!--p.l)parts.splice(i,1)}
+ if(tick%2==0)flow();
+ if(!won&&money>=300){won=true;menu('🏆 Geschafft!',[]);$('box').insertAdjacentHTML('beforeend','<p>300 Geld verdient. Du kannst weiterspielen.</p>')}
+}
+
+let S=3,camX=0,camY=0;
+function resize(){cv.width=innerWidth;cv.height=innerHeight;S=Math.max(1.6,Math.min(innerHeight/230,innerWidth/240,5))}
+addEventListener('resize',resize);
+const R=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)};
+const tri=(a,b,c,d,e,f,col)=>{g.fillStyle=col;g.beginPath();g.moveTo(a,b);g.lineTo(c,d);g.lineTo(e,f);g.fill()};
+function house(b){
+ if(b.stone){if(b.k=='tower'){R(b.x,b.y-b.h-16,1,17,'#ddd');R(b.x+1,b.y-b.h-16,11,7,'#d22')}return}
+ const x=b.x-b.w/2,y=b.y+1,w=b.w,h=b.h;
+ if(b.p<1){g.strokeStyle='#d9b26a';g.lineWidth=1;g.strokeRect(x+.5,y-h+.5,w-1,h-1);g.beginPath();g.moveTo(x,y);g.lineTo(x+w,y-h);g.stroke()}
+ if(b.p<=0)return;g.save();g.beginPath();g.rect(x-6,y-h*b.p-(b.p>=1?30:0),w+12,h*b.p+32);g.clip();
+ if(b.k=='lift'){R(x+1,y-h,3,h,'#7a5530');R(x+w-4,y-h,3,h,'#7a5530');R(x,y-h-3,w,4,'#8d6638');R(b.x-4,y-h,8,6,'#999');
+  if(b.p>=1){R(b.x-.5,y-h,1,b.py-y+h,'#222');R(b.x-9,b.py+1,18,3,'#c99a55');R(b.x-9,b.py-10,1,11,'#886');R(b.x+8,b.py-10,1,11,'#886')}}
+ else{const wall={wall:'#968c80',tower:'#968c80',keep:'#9a9184',base:'#c9b48a',hut:'#8a5c32',smelt:'#77757e',shop:'#a57843'}[b.k],top=h*.65;
+  R(x,y-top,w,top,wall);for(let j=4;j<top;j+=4)R(x,y-j,w,.6,'#0004');
+  if(b.k=='keep'){for(const q of[x,x+w-12]){R(q,y-h,12,h,'#877e72');tri(q-2,y-h,q+6,y-h-14,q+14,y-h,'#9c3f2c')}for(let i=12;i<w-14;i+=8)R(x+i,y-top-4,5,4,wall);R(b.x,y-h-8,1,h-top+8,'#ddd');R(b.x+1,y-h-8,11,7,'#d22')}
+  else tri(x-4,y-top,b.x,y-h-4,x+w+4,y-top,b.k=='smelt'?'#4a4650':'#9c3f2c');
+  R(b.x-4,y-11,8,11,'#3a2718');R(x+4,y-top+4,6,5,'#ffd97a');R(x+w-10,y-top+4,6,5,'#ffd97a');
+  if(b.k=='base'){R(x+w-5,y-h-20,1,22,'#ddd');R(x+w-4,y-h-20,12,7,'#d22')}
+  if(b.k=='smelt'){R(x+w-9,y-h-6,5,14,'#55505a');if(b.job)for(let i=0;i<3;i++){const q=(tick+i*20)%60;R(x+w-9+Math.sin(q/9)*3,y-h-9-q/2,4,4,`rgba(200,200,200,${1-q/60})`)}R(b.x-3,y-7,6,6,'#f70')}
+  if(b.k=='shop'){R(x+3,y-6,9,2,'#ccc');R(x+6,y-4,3,4,'#666')}}
+ g.restore();
+}
+function clonk(){
+ const x=Math.round(P.x),y=Math.round(P.y),f=P.dir,walk=(P.vx||P.mode=='climb'||P.dig)?Math.sin(tick/4)*1.6:0;
+ g.save();g.translate(x,y);g.scale(f,1);
+ if(P.mode=='swim'){g.translate(0,-7);g.rotate(.6);g.translate(0,7)}
+ R(-3+walk,-4,2,4,'#3a2a20');R(1-walk,-4,2,4,'#3a2a20');R(-3,-10,6,7,'#2c6fd6');R(-3,-5,6,1,'#222');
+ R(-2,-14,5,4,'#e8b088');R(1,-13,1,1,'#000');R(-3,-16,6,3,'#c33');R(2,-14,2,1,'#c33');
+ if(knight){R(-3,-10,6,5,'#b8c0cc');R(-3,-17,6,4,'#9aa4b4');R(-1,-20,3,3,'#d22')}
+ const arm=P.mode=='climb'||P.mode=='hang';R(arm?1:walk,arm?-14:-9,2,arm?5:4,'#e8b088');
+ if(P.dig){g.translate(3,-8);g.rotate(Math.sin(tick/3)*.9);R(0,-1,7,1.5,'#b98a50');R(6,-3,2,6,'#ccd')}
+ else if(P.inv[P.sel])R(2,-8,3,3,COL[P.inv[P.sel]]);
+ g.restore();
+}
+function draw(){
+ if(dirty){const[a,b,c,d]=dirty;tg.putImageData(img,0,0,a,b,c-a+1,d-b+1);dirty=null}
+ const vw=cv.width/S,vh=cv.height/S;
+ const cl=(v,m)=>m<0?m/2:Math.max(0,Math.min(m,v));
+ camX=cl(P.x-vw/2,W-vw);camY=cl(P.y-vh*.55,H-vh+60/S*(innerWidth<900?2:0));
+ const sky=g.createLinearGradient(0,0,0,cv.height);sky.addColorStop(0,'#4a86d8');sky.addColorStop(1,'#bfe0f4');R(0,0,cv.width,cv.height,sky);
+ g.imageSmoothingEnabled=false;g.save();g.scale(S,S);
+ for(let i=0;i<14;i++){const x=(i*170+tick*.05)%(W+100)-camX*.6-50,y=40+(i*47)%80-camY*.6;g.fillStyle='#fff9';g.beginPath();g.ellipse(x,y,24,8,0,0,7);g.ellipse(x+14,y-5,16,9,0,0,7);g.fill()}
+ for(const[sp,base,col]of[[.3,190,'#8fb4d4'],[.55,215,'#6f9f8c']]){g.fillStyle=col;g.beginPath();g.moveTo(0,vh);for(let x=0;x<=vw+8;x+=8){const q=x+camX*sp;g.lineTo(x,base-camY*sp-(1-sp)*-20-35*Math.abs(Math.sin(q/110))-12*Math.sin(q/37))}g.lineTo(vw+8,vh);g.fill()}
+ g.translate(-Math.round(camX*S)/S,-Math.round(camY*S)/S);
+ g.drawImage(tc,0,0);
+ for(const t of trees){const s=Math.max(.15,Math.min(1,t.grow));R(t.x-2,t.y-24*s,4,24*s+2,'#6b4424');for(let i=0;i<3;i++)tri(t.x-(13-i*3)*s,t.y-(14+i*9)*s,t.x,t.y-(32+i*9)*s,t.x+(13-i*3)*s,t.y-(14+i*9)*s,['#1f5c2e','#277038','#318543'][i])}
+ builds.forEach(house);
+ for(const it of items){const x=Math.round(it.x),y=Math.round(it.y),c=COL[it.t];
+  if(it.t=='wood'){R(x-4,y-2,8,3,c);R(x+3,y-2,1,3,'#e0b67a')}else{R(x-2,y-2,4,3,c);R(x-1,y-3,2,1,c);R(x-1,y-2,1,1,'#fff8')}
+  if(it.live||it.fuse)R(x,y-5,1,1,tick%8<4?'#ff4':'#f40')}
+ clonk();
+ if(goal){g.strokeStyle='#fff';g.lineWidth=.7;g.beginPath();g.arc(goal.x,goal.type=='tree'||goal.type=='build'?goal.y-8:goal.y,4+Math.sin(tick/8),0,7);g.stroke()}
+ for(const p of parts)R(p.x,p.y,2,2,p.c);
+ g.restore();
+ $('stat').innerHTML=`❤ ${Math.ceil(P.hp)} &nbsp; 💰 ${money}/300 &nbsp; 🟫 Lehm ${lehm}${P.air<99?' &nbsp; 🫧 '+Math.ceil(P.air):''}`;
+ const inv=[0,1,2,3,4].map(i=>`<span class="${i==P.sel?'sel':''}">${P.inv[i]?'<b style="color:'+COL[P.inv[i]]+'">●</b> '+NAME[P.inv[i]]:'–'}</span>`).join('');
+ if($('inv').innerHTML!==inv)$('inv').innerHTML=inv;
+ document.querySelector('[data-k=dig]').classList.toggle('on',P.dig);
+ document.querySelector('[data-k=throw]').classList.toggle('on',aim);
+ if(P.sel>=P.inv.length)P.sel=Math.max(0,P.inv.length-1);
+}
+
+const KEYS={arrowleft:'left',a:'left',arrowright:'right',d:'right',arrowup:'up',w:'up',arrowdown:'down',s:'down',g:'dig',shift:'dig',e:'use',enter:'use',' ':'throw',q:'swap',tab:'swap',f:'drop',b:'build',c:'bridge',h:'help'};
+addEventListener('keydown',e=>{const k=KEYS[e.key.toLowerCase()];if(e.key=='Escape'&&menuOpen){menuOpen=false;$('menu').style.display='none'}if(!k||menuOpen)return;e.preventDefault();if(!e.repeat){K[k]=true;press(k)}});
+addEventListener('keyup',e=>{const k=KEYS[e.key.toLowerCase()];if(k)K[k]=false});
+addEventListener('blur',()=>{for(const k in K)K[k]=false});
+for(const b of document.querySelectorAll('.pad button')){const k=b.dataset.k;
+ b.addEventListener('pointerdown',e=>{e.preventDefault();if(k=='throw'){if(menuOpen)return;aim=!aim&&P.inv.length>0;goal=null;P.dig=false;say(aim?'Tippe das Wurfziel an (nochmal „Werfen“ bricht ab).':P.inv.length?'Werfen abgebrochen.':'Du trägst nichts.');return}K[k]=true;press(k)});
+ for(const ev of['pointerup','pointercancel','pointerleave'])b.addEventListener(ev,()=>K[k]=false);
+ b.addEventListener('contextmenu',e=>e.preventDefault())}
+cv.addEventListener('pointerdown',e=>{if(menuOpen)return;const x=camX+e.clientX/S,y=camY+e.clientY/S;
+ if(aim){aim=false;throwItem(x,y)}else tapAt(x,y)});
+
+resize();gen();
+builds.push({k:'base',x:230,y:214,w:46,h:34,p:1,need:{},py:214});
+for(const x of[60,95,140,320,345,372,640,700,735,880,1250,1290,1420,1480])trees.push({x,y:surf[x],grow:1,hp:4});
+help();
+let last=performance.now(),acc=0;
+function loop(t){acc+=Math.min(100,t-last);last=t;while(acc>=16.66){if(!menuOpen)step();acc-=16.66}draw();requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
