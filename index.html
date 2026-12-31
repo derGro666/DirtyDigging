@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Knirps – Grabt tiefer</title>
+<title>DirtyDigging</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Knirps">
+<meta name="apple-mobile-web-app-title" content="DirtyDigging">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="claude:search" content="Knirps ist ein kleines Grab- und Bau-Spiel im Stil von Clonk Planet. Man gräbt Stollen, sprengt Erzadern, sammelt Nuggets und baut Gebäude wie Gießerei und Aufzug.">
+<meta name="claude:search" content="DirtyDigging ist ein kleines Grab- und Bau-Spiel im Stil von Clonk Planet. Man gräbt Stollen, sprengt Erzadern, sammelt Nuggets und baut Gebäude wie Gießerei und Aufzug.">
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#111;font:14px system-ui,sans-serif;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 canvas{display:block;image-rendering:pixelated}
@@ -19,6 +19,7 @@ canvas{display:block;image-rendering:pixelated}
 #move{left:max(8px,env(safe-area-inset-left));grid-template-columns:repeat(3,min(56px,14.5vw))}
 #act{right:max(8px,env(safe-area-inset-right));grid-template-columns:repeat(3,min(62px,16vw))}
 button{height:50px;border-radius:10px;border:1px solid #fff5;background:#0007;color:#fff;font:600 13px system-ui}
+#move .dg{visibility:hidden}#move.digging .dg{visibility:visible}#move.digging [data-d]{background:#c80a;font-size:20px}
 button.on{background:#c80c}
 #menu{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#0009;z-index:5}
 #box{background:#3b2f22;border:3px solid #a8854f;border-radius:10px;padding:14px;width:min(420px,92vw);max-height:90vh;overflow:auto;line-height:1.45}
@@ -30,8 +31,9 @@ button.on{background:#c80c}
 <canvas id="c"></canvas>
 <div id="hud"><div id="stat"></div><div id="inv"></div><div id="msg"></div></div>
 <div class="pad" id="move">
-<button data-k="help">?</button><button data-k="up">▲</button><button data-k="build">Bauen</button>
-<button data-k="left">◀</button><button data-k="down">▼</button><button data-k="right">▶</button></div>
+<button data-k="help" data-d="left up" data-l="◤">?</button><button data-k="up">▲</button><button data-k="build" data-d="right up" data-l="◥">Bauen</button>
+<button data-k="left">◀</button><button data-k="down">▼</button><button data-k="right">▶</button>
+<button class="dg" data-k="" data-d="left down">◣</button><i></i><button class="dg" data-k="" data-d="right down">◢</button></div>
 <div class="pad" id="act">
 <button data-k="bridge">Lehm-<br>brücke</button><button data-k="swap">Wechsel</button><button data-k="drop">Ablegen</button>
 <button data-k="dig">⛏ Graben</button><button data-k="use">Aktion</button><button data-k="throw">Werfen</button></div>
@@ -175,21 +177,21 @@ function openBuilding(b){
  if(b.k=='hut'){P.home=b;say('Rückkehrpunkt gesetzt.')}
  if(b.k=='lift')say('Auf die Plattform stellen: ▼ fährt und bohrt, ▲ fährt hoch.');
 }
-function help(){menu('Knirps – grab dich reich',[],0);
- $('box').querySelector('h3').insertAdjacentHTML('afterend',`<p><b>Ziel:</b> 300 Geld verdienen.</p><p>⚔️ <b>Ritter:</b> an der Basis für 100 Geld + 2 Metall. Danach Burgmauer, Turm und Burgfried.</p><p>👆 <b>Antippen:</b> Boden = hinlaufen, Baum = fällen, Gebäude = benutzen, tief in die Erde = hingraben. Im Aufzug: nach oben oder unten tippen.</p><p>⛏ <b>Graben</b> geht durch Erde und Gold, mit ◀▲▼▶ lenken. Fels, Erz und Kohle musst du <b>sprengen</b>: Feuerstein wählen und werfen (Knopf <b>Werfen</b>, dann Ziel antippen).<br>Aus Gold purzeln Nuggets. Bäume fällst du mit <b>Aktion</b>. An der <b>Basis</b> (Aktion) verkaufst und kaufst du.<br>An Wänden ▲ halten = klettern, unter Decken ▲ = hangeln. <b>Lehm</b> sammelst du beim Graben.</p><p><small><b>Tastatur:</b> Pfeile/WASD · G graben · E Aktion · Leertaste werfen · Q wechseln · F ablegen · B bauen · C Brücke · H Hilfe</small></p>`)}
+function help(){menu('DirtyDigging – grab dich reich',[],0);
+ $('box').querySelector('h3').insertAdjacentHTML('afterend',`<p><b>Ziel:</b> 300 Geld verdienen.</p><p>⚔️ <b>Ritter:</b> an der Basis für 100 Geld + 2 Metall. Danach Burgmauer, Turm und Burgfried.</p><p>👆 <b>Antippen:</b> Boden = hinlaufen, Baum = fällen, Gebäude = benutzen, gegraben wird nur, solange der Knopf <b>Graben</b> an ist – dann zeigt ein Tipp die Richtung. Im Aufzug: nach oben oder unten tippen.</p><p>⛏ <b>Graben</b> geht durch Erde und Gold, mit ◀▲▼▶ lenken. Fels, Erz und Kohle musst du <b>sprengen</b>: Feuerstein wählen und werfen (Knopf <b>Werfen</b>, dann Ziel antippen).<br>Aus Gold purzeln Nuggets. Bäume fällst du mit <b>Aktion</b>. An der <b>Basis</b> (Aktion) verkaufst und kaufst du.<br>An Wänden ▲ halten = klettern, unter Decken ▲ = hangeln. <b>Lehm</b> sammelst du beim Graben.</p><p><small><b>Tastatur:</b> Pfeile/WASD · G graben · E Aktion · Leertaste werfen · Q wechseln · F ablegen · B bauen · C Brücke · H Hilfe</small></p>`)}
 
-let goal=null,aim=false;
+let goal=null,aim=false,padDig=false;
 const inAir=(x,y)=>!solid(at(x,y));
 function tapAt(wx,wy){
  const on=builds.find(b=>b.k=='lift'&&b.p>=1&&Math.abs(P.x-b.x)<9&&Math.abs(P.y-b.py)<6);
  const tree=trees.find(t=>t.grow>=1&&Math.abs(wx-t.x)<14&&wy>t.y-48&&wy<t.y+4);
  const b=builds.find(b=>!b.stone&&Math.abs(wx-b.x)<b.w/2+4&&wy>b.y-b.h-8&&wy<b.y+4);
- P.dig=false;
+ const digging=P.dig;P.dig=false;
  if(tree)goal={type:'tree',x:tree.x,y:tree.y,t:tree};
  else if(on&&Math.abs(wx-on.x)<22&&Math.abs(wy-on.py)>10)goal={type:'lift',x:on.x,y:Math.max(on.y,wy),b:on};
  else if(b)goal={type:'build',x:b.x,y:b.y,b};
- else{const m=at(wx,wy);let deep=m==EARTH||m==GOLD;for(let j=1;j<8&&deep;j++)if(inAir(wx,wy-j))deep=false;
-  goal={type:deep?'dig':'walk',x:wx,y:wy}}
+ else goal={type:digging?'dig':'walk',x:wx,y:wy,started:digging};
+ if(goal.type=='dig')P.dig=true;
  goal.best=1e9;goal.stall=0;
 }
 function autopilot(){
@@ -197,8 +199,7 @@ function autopilot(){
  const G=goal,dx=G.x-P.x,dy=G.y-P.y,done=()=>{goal=null;return o};
  const dist=G.type=='lift'?Math.abs(G.y-G.b.py):G.type=='dig'?Math.hypot(dx,G.y-P.y+7):Math.abs(dx)+Math.abs(dy)*.3;
  if(dist<G.best-1){G.best=dist;G.stall=0}
- else if(++G.stall>90&&G.type=='walk'&&!G.dug&&P.ground){Object.assign(G,{type:'dig',y:G.y-8,dug:true,best:1e9,stall:0});return o}
- else if(G.stall>180){say('Da komme ich nicht weiter.');P.dig=false;return done()}
+ else if(++G.stall>180){say('Da komme ich nicht weiter.');P.dig=false;return done()}
  if(G.type=='lift'){if(Math.abs(G.y-G.b.py)<2)return done();o.d=G.y>G.b.py;o.u=!o.d;return o}
  if(G.type=='dig'){
   const ey=G.y-P.y+7,len=Math.hypot(dx,ey);
@@ -371,6 +372,7 @@ function draw(){
  const inv=[0,1,2,3,4].map(i=>`<span class="${i==P.sel?'sel':''}">${P.inv[i]?'<b style="color:'+COL[P.inv[i]]+'">●</b> '+NAME[P.inv[i]]:'–'}</span>`).join('');
  if($('inv').innerHTML!==inv)$('inv').innerHTML=inv;
  document.querySelector('[data-k=dig]').classList.toggle('on',P.dig);
+ if(padDig!==P.dig){padDig=P.dig;$('move').classList.toggle('digging',padDig);for(const b of document.querySelectorAll('[data-l]')){b.dataset.t=b.dataset.t||b.textContent;b.textContent=padDig?b.dataset.l:b.dataset.t}}
  document.querySelector('[data-k=throw]').classList.toggle('on',aim);
  if(P.sel>=P.inv.length)P.sel=Math.max(0,P.inv.length-1);
 }
@@ -380,8 +382,9 @@ addEventListener('keydown',e=>{const k=KEYS[e.key.toLowerCase()];if(e.key=='Esca
 addEventListener('keyup',e=>{const k=KEYS[e.key.toLowerCase()];if(k)K[k]=false});
 addEventListener('blur',()=>{for(const k in K)K[k]=false});
 for(const b of document.querySelectorAll('.pad button')){const k=b.dataset.k;
- b.addEventListener('pointerdown',e=>{e.preventDefault();if(k=='throw'){if(menuOpen)return;aim=!aim&&P.inv.length>0;goal=null;P.dig=false;say(aim?'Tippe das Wurfziel an (nochmal „Werfen“ bricht ab).':P.inv.length?'Werfen abgebrochen.':'Du trägst nichts.');return}K[k]=true;press(k)});
- for(const ev of['pointerup','pointercancel','pointerleave'])b.addEventListener(ev,()=>K[k]=false);
+ b.addEventListener('pointerdown',e=>{e.preventDefault();if(k=='throw'){if(menuOpen)return;aim=!aim&&P.inv.length>0;goal=null;P.dig=false;say(aim?'Tippe das Wurfziel an (nochmal „Werfen“ bricht ab).':P.inv.length?'Werfen abgebrochen.':'Du trägst nichts.');return}
+  b.held=P.dig&&b.dataset.d?b.dataset.d.split(' '):k?[k]:[];for(const q of b.held)K[q]=true;for(const q of b.held)press(q)});
+ for(const ev of['pointerup','pointercancel','pointerleave'])b.addEventListener(ev,()=>{for(const q of b.held||[])K[q]=false;b.held=[]});
  b.addEventListener('contextmenu',e=>e.preventDefault())}
 cv.addEventListener('pointerdown',e=>{if(menuOpen)return;const x=camX+e.clientX/S,y=camY+e.clientY/S;
  if(aim){aim=false;throwItem(x,y)}else tapAt(x,y)});

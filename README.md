@@ -1,4 +1,4 @@
-# DirtyDiging
+# DirtyDigging
 
 Kleines Grab- und Bau-Spiel im Browser, inspiriert von Clonk Planet.
 
